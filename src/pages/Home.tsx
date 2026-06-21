@@ -6,6 +6,7 @@ import { TrajectoryCanvas } from '../components/TrajectoryCanvas';
 import { GestureIndicator } from '../components/GestureIndicator';
 import { PPTSimulator } from '../components/PPTSimulator';
 import { StatusBar } from '../components/StatusBar';
+import { RegionMappingPanel } from '../components/RegionMappingPanel';
 import { useHandTracking } from '../hooks/useHandTracking';
 import { useStaticGesture } from '../hooks/useStaticGesture';
 import { useTrajectory } from '../hooks/useTrajectory';
@@ -45,23 +46,27 @@ export default function Home() {
           }} />
       </div>
 
-      <div className="relative z-10 max-w-[1600px] mx-auto px-6 py-6">
-        <div className="flex items-center justify-between mb-6">
+      <div className="relative z-10 max-w-[1700px] mx-auto px-6 py-5">
+        <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center shadow-lg"
-              style={{ boxShadow: '0 0 30px rgba(0,240,255,0.3)' }}>
+            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-cyan-400 to-purple-500 flex items-center justify-center shadow-lg"
+              style={{ boxShadow: '0 0 30px rgba(0,240,255,0.25)' }}>
               <Hand size={26} className="text-white" />
             </div>
             <div>
               <h1 className="text-2xl font-bold tracking-wider"
                 style={{ fontFamily: "'Orbitron', sans-serif" }}>
                 Gesture<span className="text-cyan-400">PPT</span>
+                <span className="text-xs font-normal ml-2 px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/30 text-purple-300">
+                  MULTI-USER
+                </span>
               </h1>
-              <p className="text-xs text-slate-400">基于手部关键点的手势演示控制系统</p>
+              <p className="text-xs text-slate-400">多人协同手势演示控制系统 · 三屏独立联动</p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
+            <RegionMappingPanel />
             <button
               onClick={() => setShowHelp(!showHelp)}
               className={`px-4 py-2 rounded-lg flex items-center gap-2 transition-all ${
@@ -86,19 +91,19 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="mb-5">
+        <div className="mb-4">
           <StatusBar />
         </div>
 
         {showHelp && (
-          <div className="mb-5 p-5 rounded-xl backdrop-blur-md bg-white/5 border border-cyan-400/20">
+          <div className="mb-4 p-5 rounded-xl backdrop-blur-md bg-white/5 border border-cyan-400/20">
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
               {[
-                { icon: '✊', label: '握拳', desc: '下一页 PPT', color: 'text-cyan-300' },
-                { icon: '🖐️', label: '张开手掌', desc: '上一页 PPT', color: 'text-emerald-300' },
-                { icon: '☝️', label: '食指指天', desc: '全屏切换', color: 'text-yellow-300' },
-                { icon: '⭕', label: '画圆圈', desc: '跳转目录页', color: 'text-orange-300' },
-                { icon: '🔺', label: '画三角形', desc: '跳转首页', color: 'text-pink-300' },
+                { icon: '✊', label: '握拳', desc: '对应区域下一页', color: 'text-cyan-300' },
+                { icon: '🖐️', label: '张开手掌', desc: '对应区域上一页', color: 'text-emerald-300' },
+                { icon: '☝️', label: '食指指天', desc: '对应区域全屏', color: 'text-yellow-300' },
+                { icon: '⭕', label: '画圆圈', desc: '对应区域目录页', color: 'text-orange-300' },
+                { icon: '🔺', label: '画三角形', desc: '对应区域首页', color: 'text-pink-300' },
               ].map((item, i) => (
                 <div key={i} className="flex flex-col items-center gap-1 text-center p-2 rounded-lg bg-white/5">
                   <div className="text-3xl">{item.icon}</div>
@@ -110,8 +115,8 @@ export default function Home() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-5 space-y-4">
             <div className="relative rounded-2xl overflow-hidden backdrop-blur-md bg-black/30 border border-white/10 shadow-2xl"
               style={{ aspectRatio: '4/3' }}>
               {!cameraEnabled ? (
@@ -121,7 +126,8 @@ export default function Home() {
                   </div>
                   <div className="text-center">
                     <div className="text-lg font-medium text-slate-300 mb-1">摄像头未开启</div>
-                    <div className="text-sm text-slate-500">点击右上角按钮开始手势识别</div>
+                    <div className="text-sm text-slate-500">点击右上角按钮开始多人手势识别</div>
+                    <div className="text-[11px] text-slate-600 mt-2">最多支持 4 人同时追踪</div>
                   </div>
                 </div>
               ) : (
@@ -134,7 +140,7 @@ export default function Home() {
 
               <div className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-black/50 backdrop-blur-sm text-xs text-slate-300 border border-white/10 flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
-                LIVE
+                LIVE · 多人模式
               </div>
             </div>
 
@@ -146,8 +152,9 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="mt-6 text-center text-xs text-slate-500">
-          MediaPipe Hands · Node.js WebSocket · 空间手势轨迹识别
+        <div className="mt-5 text-center text-[11px] text-slate-500 space-y-1">
+          <div>MediaPipe Hands (max 4) · Node.js WebSocket · PCA 旋转不变识别 · 多人三屏协同</div>
+          <div className="text-[10px] text-slate-600">每人通过分屏配置控制独立 PPT 区域，操作互不干扰，实时同步全端</div>
         </div>
       </div>
 

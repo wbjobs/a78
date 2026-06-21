@@ -8,12 +8,14 @@ import {
   Eye,
   EyeOff,
   AlertTriangle,
+  Users,
+  MapPin,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
-import { GESTURE_LABELS, COLORS, CONFIDENCE } from '../utils/constants';
+import { GESTURE_LABELS, COLORS, CONFIDENCE, REGION_DISPLAY_NAMES } from '../utils/constants';
+import type { HandId, StaticGestureType } from '../../shared/types';
 
-function GestureIcon({ type }: { type: string }) {
-  const size = 56;
+function GestureIcon({ type, size = 48 }: { type: string; size?: number }) {
   switch (type) {
     case 'fist':
       return <HandMetal size={size} />;
@@ -30,146 +32,192 @@ function GestureIcon({ type }: { type: string }) {
   }
 }
 
-export function GestureIndicator() {
-  const staticGesture = useAppStore((s) => s.staticGesture);
-  const staticConfidence = useAppStore((s) => s.staticGestureConfidence);
-  const spatialGesture = useAppStore((s) => s.spatialGesture);
-  const spatialConfidence = useAppStore((s) => s.spatialGestureConfidence);
-  const isRecording = useAppStore((s) => s.isRecordingTrajectory);
-  const lastGestureTime = useAppStore((s) => s.lastGestureTime);
-  const lowConfidenceWarning = useAppStore((s) => s.lowConfidenceWarning);
-  const handData = useAppStore((s) => s.handData);
+interface HandCardProps {
+  handId: HandId;
+}
 
-  const showSpatial =
-    Date.now() - lastGestureTime < 1800 && spatialGesture !== 'unknown';
+function HandCard({ handId }: HandCardProps) {
+  const hands = useAppStore((s) => s.hands);
+  const getHandColor = useAppStore((s) => s.getHandColor);
+  const getHandDisplayName = useAppStore((s) => s.getHandDisplayName);
+  const getHandRegion = useAppStore((s) => s.getHandRegion);
+  const lowConfidenceWarning = useAppStore((s) => s.lowConfidenceWarning);
+
+  const hand = hands[handId];
+  if (!hand?.handData) return null;
+
+  const staticGesture = hand.staticGesture as StaticGestureType;
+  const staticConfidence = hand.staticGestureConfidence;
+  const spatialGesture = hand.spatialGesture;
+  const spatialConfidence = hand.spatialGestureConfidence;
+  const isRecording = hand.isRecordingTrajectory;
+  const lastSpatialTime = hand.lastSpatialGestureTime;
+
+  const showSpatial = Date.now() - lastSpatialTime < 1800 && spatialGesture !== 'unknown';
   const displayGesture = showSpatial ? spatialGesture : staticGesture;
   const displayConfidence = showSpatial ? spatialConfidence : staticConfidence;
 
   const isActive = displayGesture !== 'unknown';
   const label = GESTURE_LABELS[displayGesture] || '未知手势';
-
-  const showLowVisionWarning = lowConfidenceWarning && handData;
+  const color = getHandColor(handId);
+  const displayName = getHandDisplayName(handId);
+  const region = getHandRegion(handId);
 
   return (
     <div
-      className={`relative flex flex-col items-center justify-center p-6 rounded-2xl backdrop-blur-md border transition-all duration-500 ${
+      className={`relative flex flex-col items-center justify-center p-4 rounded-xl backdrop-blur-md border-2 transition-all duration-500 flex-1 min-w-0 ${
         isActive
-          ? 'bg-white/10 border-cyan-400/50 shadow-[0_0_30px_rgba(0,240,255,0.3)]'
-          : showLowVisionWarning
+          ? 'bg-white/10 border-cyan-400/50 shadow-[0_0_25px_rgba(0,240,255,0.25)]'
+          : lowConfidenceWarning
             ? 'bg-yellow-500/10 border-yellow-400/50'
             : 'bg-white/5 border-white/10'
       }`}
+      style={{
+        borderColor: isActive ? color + '70' : lowConfidenceWarning ? undefined : color + '20',
+        boxShadow: isActive ? `0 0 25px ${color}40` : undefined,
+      }}
     >
+      <div className="flex items-center gap-2 mb-2 w-full justify-center text-xs">
+        <span
+          className="w-4 h-4 rounded-full flex items-center justify-center flex-shrink-0"
+          style={{ backgroundColor: color }}
+        />
+        <span style={{ color, fontWeight: 600 }}>{displayName}</span>
+        <span className="text-slate-500 text-[10px] flex items-center gap-0.5">
+          <MapPin size={10} /> {REGION_DISPLAY_NAMES[region]}
+        </span>
+      </div>
+
       <div
-        className={`relative mb-4 transition-all duration-300 ${
+        className={`relative mb-2 transition-all duration-300 ${
           isActive
             ? 'scale-110'
-            : showLowVisionWarning
+            : lowConfidenceWarning
               ? 'animate-pulse'
               : 'scale-100 opacity-60'
         }`}
         style={{
-          color: isActive
-            ? COLORS.PRIMARY
-            : showLowVisionWarning
-              ? '#FFD700'
-              : '#888',
-          filter: isActive
-            ? `drop-shadow(0 0 15px ${COLORS.PRIMARY})`
-            : showLowVisionWarning
-              ? 'drop-shadow(0 0 10px #FFD70080)'
-              : 'none',
+          color: isActive ? color : lowConfidenceWarning ? '#FFD700' : '#888',
+          filter: isActive ? `drop-shadow(0 0 10px ${color})` : lowConfidenceWarning ? 'drop-shadow(0 0 8px #FFD70080)' : 'none',
         }}
       >
-        <GestureIcon type={displayGesture} />
+        <GestureIcon type={displayGesture} size={44} />
         {isActive && (
           <div
             className="absolute inset-0 rounded-full animate-ping"
-            style={{
-              backgroundColor: COLORS.PRIMARY + '20',
-              transform: 'scale(1.3)',
-            }}
+            style={{ backgroundColor: color + '20', transform: 'scale(1.3)' }}
           />
         )}
       </div>
 
-      {showLowVisionWarning && !isActive ? (
-        <div className="flex flex-col items-center mb-2">
+      {lowConfidenceWarning && !isActive ? (
+        <div className="flex flex-col items-center mb-1">
           <div
-            className="text-lg font-bold mb-1 flex items-center gap-2"
+            className="text-[11px] font-bold flex items-center gap-1 mb-0.5"
             style={{ color: COLORS.WARNING_YELLOW, fontFamily: "'Orbitron', sans-serif" }}
           >
-            <AlertTriangle size={20} />
-            看不清手势
+            <AlertTriangle size={12} /> 看不清
           </div>
-          <div className="text-xs text-yellow-400/80 text-center px-2">
-            请调整光线或靠近摄像头
-            <br />
-            置信度低于 {CONFIDENCE.STATIC_GESTURE_THRESHOLD * 100}% 不会触发操作
+          <div className="text-[9px] text-yellow-400/80 text-center leading-tight px-1">
+            调光线或靠近
           </div>
         </div>
       ) : (
         <div
-          className={`text-2xl font-bold mb-2 tracking-wide ${
+          className={`text-sm font-bold mb-1 tracking-wide ${
             isActive ? 'text-cyan-300' : 'text-gray-400'
           }`}
-          style={{ fontFamily: "'Orbitron', sans-serif" }}
+          style={{ fontFamily: "'Orbitron', sans-serif", color: isActive ? color : undefined }}
         >
           {label}
         </div>
       )}
 
-      <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden mb-2">
+      <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden mb-1">
         <div
           className="h-full rounded-full transition-all duration-300"
           style={{
             width: `${(displayConfidence * 100).toFixed(0)}%`,
             backgroundColor: isActive
               ? COLORS.SUCCESS_GREEN
-              : showLowVisionWarning
+              : lowConfidenceWarning
                 ? COLORS.WARNING_YELLOW
                 : '#555',
-            boxShadow: isActive
-              ? `0 0 10px ${COLORS.SUCCESS_GREEN}`
-              : showLowVisionWarning
-                ? `0 0 10px ${COLORS.WARNING_YELLOW}`
-                : 'none',
           }}
         />
       </div>
 
       <div
-        className={`text-sm flex items-center gap-1.5 ${
+        className={`text-[10px] flex items-center gap-0.5 ${
           isActive
             ? 'text-gray-400'
-            : showLowVisionWarning
+            : lowConfidenceWarning
               ? 'text-yellow-400/80'
               : 'text-gray-500'
         }`}
       >
-        {isActive ? <Eye size={14} /> : <EyeOff size={14} />}
-        置信度: {(displayConfidence * 100).toFixed(0)}%
-        {showLowVisionWarning && (
-          <span className="text-yellow-400/60">
-            (需≥{CONFIDENCE.STATIC_GESTURE_THRESHOLD * 100}%)
-          </span>
-        )}
+        {isActive ? <Eye size={10} /> : <EyeOff size={10} />}
+        {(displayConfidence * 100).toFixed(0)}%
       </div>
 
       {isRecording && (
         <div
-          className="mt-3 px-3 py-1 rounded-full text-xs font-medium flex items-center gap-2"
+          className="mt-2 px-2 py-0.5 rounded-full text-[10px] font-medium flex items-center gap-1"
           style={{
             backgroundColor: COLORS.ACCENT_ORANGE + '30',
             color: COLORS.ACCENT_ORANGE,
           }}
         >
           <span
-            className="w-2 h-2 rounded-full animate-pulse"
+            className="w-1.5 h-1.5 rounded-full animate-pulse"
             style={{ backgroundColor: COLORS.ACCENT_ORANGE }}
           />
-          轨迹录制中...
+          轨迹录制中
         </div>
+      )}
+    </div>
+  );
+}
+
+export function GestureIndicator() {
+  const activeHandIds = useAppStore((s) => s.activeHandIds);
+  const lowConfidenceWarning = useAppStore((s) => s.lowConfidenceWarning);
+
+  if (activeHandIds.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center p-6 rounded-2xl backdrop-blur-md bg-white/5 border border-white/10">
+        <div className="flex flex-col items-center gap-3 mb-2">
+          <Users size={40} className="text-slate-500" />
+          <div className="text-slate-400 text-sm">等待用户加入...</div>
+          <div className="text-xs text-slate-500 text-center">
+            将手伸入摄像头范围即可加入<br />最多支持 4 人同时控制
+          </div>
+        </div>
+        <div className="flex items-center gap-1 mt-2 text-[10px] text-slate-500">
+          <span className="w-2 h-2 rounded-full bg-cyan-400" /> A·左屏
+          <span className="w-2 h-2 rounded-full bg-orange-400" /> B·中屏
+          <span className="w-2 h-2 rounded-full bg-purple-400" /> C·右屏
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex gap-3 w-full">
+      {activeHandIds.map((hid) => (
+        <HandCard key={hid} handId={hid} />
+      ))}
+      {Array.from({ length: Math.max(0, 2 - activeHandIds.length) }).map((_, i) => (
+        <div
+          key={`empty-${i}`}
+          className="flex-1 min-w-0 p-4 rounded-xl backdrop-blur-md bg-white/5 border border-dashed border-white/10 flex flex-col items-center justify-center"
+        >
+          <Users size={20} className="text-slate-600 mb-1" />
+          <span className="text-[10px] text-slate-600">空位</span>
+        </div>
+      ))}
+      {lowConfidenceWarning && (
+        <div className="fixed top-6 right-6 z-50 animate-bounce" style={{ display: 'none' }} />
       )}
     </div>
   );

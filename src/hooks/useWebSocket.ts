@@ -4,6 +4,9 @@ import type {
   TrajectoryPoint,
   GestureResultMessage,
   StaticGestureMessage,
+  RegionActionMessage,
+  HandId,
+  RegionId,
 } from '../../shared/types';
 import { WEBSOCKET_CONFIG } from '../utils/constants';
 
@@ -11,7 +14,7 @@ export function useWebSocket() {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const setConnected = useAppStore((s) => s.setWebsocketConnected);
-  const setSpatialGesture = useAppStore((s) => s.setSpatialGesture);
+  const setSpatialGestureForHand = useAppStore((s) => s.setSpatialGestureForHand);
 
   const connect = useCallback(() => {
     try {
@@ -36,9 +39,12 @@ export function useWebSocket() {
           const msg = JSON.parse(event.data);
           if (msg.type === 'gesture_result') {
             const result = msg as GestureResultMessage;
-            if (result.gesture !== 'unknown' && result.confidence > 0.55) {
-              setSpatialGesture(result.gesture, result.confidence);
+            if (result.handId) {
+              setSpatialGestureForHand(result.handId, result.gesture, result.confidence);
             }
+          } else if (msg.type === 'region_action') {
+            const regionMsg = msg as RegionActionMessage;
+            console.log('[WS] Region action:', regionMsg);
           } else if (msg.type === 'static_gesture') {
             const _static = msg as StaticGestureMessage;
             console.log('[WS] Static gesture broadcast:', _static.gesture);
@@ -69,7 +75,7 @@ export function useWebSocket() {
     } catch (err) {
       console.error('[WS] Failed to create connection:', err);
     }
-  }, [setConnected, setSpatialGesture]);
+  }, [setConnected, setSpatialGestureForHand]);
 
   const disconnect = useCallback(() => {
     if (reconnectTimerRef.current) {
@@ -84,11 +90,13 @@ export function useWebSocket() {
   }, [setConnected]);
 
   const sendTrajectory = useCallback(
-    (points: TrajectoryPoint[], isComplete: boolean) => {
+    (handId: HandId, regionId: RegionId, points: TrajectoryPoint[], isComplete: boolean) => {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(
           JSON.stringify({
             type: 'trajectory',
+            handId,
+            regionId,
             points,
             isComplete,
           }),
@@ -98,17 +106,46 @@ export function useWebSocket() {
     [],
   );
 
-  const sendStaticGesture = useCallback((gesture: string, confidence: number) => {
+  const sendStaticGesture = useCallback((handId: HandId, regionId: RegionId, gesture: string, confidence: number) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
           type: 'static_gesture',
+          handId,
+          regionId,
           gesture,
           confidence,
         }),
       );
     }
   }, []);
+
+  const sendRegionAction = useCallback(
+    (
+      handId: HandId,
+      regionId: RegionId,
+      action: 'next_page' | 'prev_page' | 'toggle_fullscreen' | 'goto_directory' | 'goto_home',
+      gestureType: 'static' | 'spatial',
+      gesture: string,
+      confidence: number,
+    ) => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'region_action',
+            handId,
+            regionId,
+            action,
+            gestureType,
+            gesture,
+            confidence,
+            timestamp: Date.now(),
+          }),
+        );
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     connect();
@@ -117,5 +154,5 @@ export function useWebSocket() {
     };
   }, [connect, disconnect]);
 
-  return { sendTrajectory, sendStaticGesture, connect, disconnect };
+  return { sendTrajectory, sendStaticGesture, sendRegionAction, connect, disconnect };
 }

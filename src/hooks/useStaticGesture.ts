@@ -8,13 +8,13 @@ import {
   getPalmSize,
 } from '../utils/gestureMath';
 import { GESTURE_THRESHOLDS, CONFIDENCE } from '../utils/constants';
-import type { StaticGestureType, StaticGestureResult } from '../../shared/types';
+import type { StaticGestureType, StaticGestureResult, HandId, HandLandmark, RegionId } from '../../shared/types';
 
-export function classifyStaticGesture(): StaticGestureResult {
-  const handData = useAppStore.getState().handData;
-  if (!handData) return { gesture: 'unknown', confidence: 0 };
+export function classifyStaticGestureFromLandmarks(
+  landmarks: HandLandmark[],
+): StaticGestureResult {
+  if (!landmarks || landmarks.length < 21) return { gesture: 'unknown', confidence: 0 };
 
-  const { processedLandmarks: landmarks } = handData;
   const palmCenter = getPalmCenter(landmarks);
   const palmSize = getPalmSize(landmarks);
 
@@ -83,7 +83,7 @@ export function classifyStaticGesture(): StaticGestureResult {
 function angleBetweenPoints(
   p1: { x: number; y: number; z: number },
   p2: { x: number; y: number; z: number },
-  p3: { x: number; y: number; z: number }
+  p3: { x: number; y: number; z: number },
 ): number {
   const v1x = p1.x - p2.x;
   const v1y = p1.y - p2.y;
@@ -102,59 +102,103 @@ function angleBetweenPoints(
   return (Math.acos(cosAngle) * 180) / Math.PI;
 }
 
+export function classifyStaticGesture(): StaticGestureResult {
+  const state = useAppStore.getState();
+  const firstHand = state.activeHandIds[0];
+  if (!firstHand) return { gesture: 'unknown', confidence: 0 };
+  const handData = state.hands[firstHand]?.handData;
+  if (!handData) return { gesture: 'unknown', confidence: 0 };
+  return classifyStaticGestureFromLandmarks(handData.processedLandmarks);
+}
+
+interface GestureDebounceMap {
+  lastTriggered: number;
+  lastProcessed: number;
+}
+
+const gestureDebounceRef: Partial<Record<HandId, GestureDebounceMap>> = {};
+
 export function useStaticGesture() {
-  const handData = useAppStore((s) => s.handData);
-  const setStaticGesture = useAppStore((s) => s.setStaticGesture);
+  const activeHandIds = useAppStore((s) => s.activeHandIds);
+  const hands = useAppStore((s) => s.hands);
+  const setStaticGestureForHand = useAppStore((s) => s.setStaticGestureForHand);
   const addGestureHistory = useAppStore((s) => s.addGestureHistory);
   const pptNextPage = useAppStore((s) => s.pptNextPage);
   const pptPrevPage = useAppStore((s) => s.pptPrevPage);
   const pptToggleFullscreen = useAppStore((s) => s.pptToggleFullscreen);
-  const lastGestureTime = useAppStore((s) => s.lastGestureTime);
   const setLowConfidenceWarning = useAppStore((s) => s.setLowConfidenceWarning);
+  const getHandRegion = useAppStore((s) => s.getHandRegion);
+  const getHandDisplayName = useAppStore((s) => s.getHandDisplayName);
 
   const triggerPPTAction = useCallback(
-    (gesture: StaticGestureType) => {
+    (handId: HandId, gesture: StaticGestureType, regionId: RegionId) => {
       const now = Date.now();
-      if (now - lastGestureTime < 700) return;
+      const deb = gestureDebounceRef[handId] || { lastTriggered: 0, lastProcessed: 0 };
+      if (now - deb.lastTriggered < 700) return;
+      gestureDebounceRef[handId] = { ...deb, lastTriggered: now };
+
+      const displayName = getHandDisplayName(handId);
 
       switch (gesture) {
         case 'fist':
-          pptNextPage();
-          addGestureHistory('fist', '握拳 → 下一页');
+          pptNextPage(regionId);
+          addGestureHistory(handId, 'fist', `${displayName} 握拳 → ${regionId}下一页`, 0.85);
           break;
         case 'open_palm':
-          pptPrevPage();
-          addGestureHistory('open_palm', '张开手掌 → 上一页');
+          pptPrevPage(regionId);
+          addGestureHistory(handId, 'open_palm', `${displayName} 张开手掌 → ${regionId}上一页`, 0.85);
           break;
         case 'point_up':
-          pptToggleFullscreen();
-          addGestureHistory('point_up', '食指指天 → 全屏切换');
+          pptToggleFullscreen(regionId);
+          addGestureHistory(handId, 'point_up', `${displayName} 食指指天 → ${regionId}全屏`, 0.85);
           break;
       }
     },
-    [lastGestureTime, pptNextPage, pptPrevPage, pptToggleFullscreen, addGestureHistory],
+    [pptNextPage, pptPrevPage, pptToggleFullscreen, addGestureHistory, getHandDisplayName],
   );
 
   useEffect(() => {
-    if (!handData) {
-      setLowConfidenceWarning(false);
-      return;
-    }
+    let anyLowConfidence = false;
+    let anyActive = false;
 
-    const result = classifyStaticGesture();
-    setStaticGesture(result.gesture, result.confidence);
+    activeHandIds.forEach((handId) => {
+      const hand = hands[handId]?.handData;
+      if (!hand) return;
 
-    if (result.gesture === 'unknown') {
-      if (result.confidence < CONFIDENCE.LOW_CONFIDENCE_WARNING && handData) {
-        setLowConfidenceWarning(true);
+      const now = Date.now();
+      const deb = gestureDebounceRef[handId] || { lastTriggered: 0, lastProcessed: 0 };
+      if (now - deb.lastProcessed < 80) return;
+      gestureDebounceRef[handId] = { ...deb, lastProcessed: now };
+
+      const result = classifyStaticGestureFromLandmarks(hand.processedLandmarks);
+      setStaticGestureForHand(handId, result.gesture, result.confidence);
+
+      if (result.gesture !== 'unknown') {
+        anyActive = true;
+        if (result.confidence < CONFIDENCE.STATIC_GESTURE_THRESHOLD) {
+          anyLowConfidence = true;
+        } else {
+          const regionId = getHandRegion(handId);
+          triggerPPTAction(handId, result.gesture, regionId);
+        }
       } else {
-        setLowConfidenceWarning(false);
+        if (result.confidence < CONFIDENCE.LOW_CONFIDENCE_WARNING) {
+          anyLowConfidence = true;
+        }
       }
-    } else if (result.confidence < CONFIDENCE.STATIC_GESTURE_THRESHOLD) {
-      setLowConfidenceWarning(true);
+    });
+
+    if (anyActive) {
+      setLowConfidenceWarning(anyLowConfidence);
     } else {
-      setLowConfidenceWarning(false);
-      triggerPPTAction(result.gesture);
+      setLowConfidenceWarning(activeHandIds.length > 0 ? anyLowConfidence : false);
     }
-  }, [handData, setStaticGesture, setLowConfidenceWarning, triggerPPTAction]);
+  }, [
+    activeHandIds,
+    hands,
+    setStaticGestureForHand,
+    triggerPPTAction,
+    setLowConfidenceWarning,
+    getHandRegion,
+  ]);
 }

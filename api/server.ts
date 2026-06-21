@@ -6,6 +6,8 @@ import type {
   TrajectoryMessage,
   StaticGestureMessage,
   GestureResultMessage,
+  RegionActionMessage,
+  HandRegionAssignment,
 } from '../shared/types.js';
 import { WEBSOCKET_CONFIG } from '../src/utils/constants.js';
 
@@ -24,6 +26,7 @@ interface ClientMap {
 
 const clients: ClientMap = {};
 let clientIdCounter = 0;
+const globalAssignment: HandRegionAssignment = {};
 
 wss.on('connection', (ws) => {
   const clientId = `client_${++clientIdCounter}`;
@@ -35,7 +38,9 @@ wss.on('connection', (ws) => {
     JSON.stringify({
       type: 'status',
       connected: true,
-      message: 'Connected to gesture recognition server',
+      clientId,
+      message: 'Connected to multi-user gesture recognition server',
+      assignment: globalAssignment,
     }),
   );
 
@@ -66,17 +71,23 @@ function handleMessage(ws: WebSocket, msg: { type: string; [k: string]: unknown 
   switch (msg.type) {
     case 'trajectory': {
       const trajMsg = msg as unknown as TrajectoryMessage;
+      const handId = trajMsg.handId;
+      const regionId = trajMsg.regionId;
+
       if (trajMsg.isComplete && trajMsg.points.length > 10) {
         const result = recognizeGesture(trajMsg.points);
         const response: GestureResultMessage = {
           type: 'gesture_result',
+          handId,
+          regionId,
           gesture: result.gesture,
           confidence: result.confidence,
           timestamp: Date.now(),
         };
         ws.send(JSON.stringify(response));
+        broadcastExcept(clientId, JSON.stringify(response));
         console.log(
-          `[WS] ${clientId} trajectory recognized: ${result.gesture} (${(result.confidence * 100).toFixed(1)}%)`,
+          `[WS] ${clientId} | hand=${handId} region=${regionId} trajectory recognized: ${result.gesture} (${(result.confidence * 100).toFixed(1)}%)`,
         );
       }
       break;
@@ -84,6 +95,26 @@ function handleMessage(ws: WebSocket, msg: { type: string; [k: string]: unknown 
     case 'static_gesture': {
       const staticMsg = msg as unknown as StaticGestureMessage;
       broadcastExcept(clientId, JSON.stringify(staticMsg));
+      console.log(
+        `[WS] ${clientId} | hand=${staticMsg.handId} region=${staticMsg.regionId} static gesture: ${staticMsg.gesture} (${(staticMsg.confidence * 100).toFixed(0)}%)`,
+      );
+      break;
+    }
+    case 'region_action': {
+      const regionMsg = msg as unknown as RegionActionMessage;
+      broadcastExcept(clientId, JSON.stringify(regionMsg));
+      console.log(
+        `[WS] ${clientId} | hand=${regionMsg.handId} region=${regionMsg.regionId} action: ${regionMsg.action} via ${regionMsg.gesture}`,
+      );
+      break;
+    }
+    case 'hand_mapping': {
+      const assignment = (msg as any).assignment as HandRegionAssignment;
+      if (assignment) {
+        Object.assign(globalAssignment, assignment);
+        broadcastAll(JSON.stringify(msg));
+        console.log(`[WS] ${clientId} updated hand mapping:`, Object.keys(assignment));
+      }
       break;
     }
     case 'ping': {
@@ -98,6 +129,14 @@ function handleMessage(ws: WebSocket, msg: { type: string; [k: string]: unknown 
 function broadcastExcept(excludeId: string, data: string) {
   Object.entries(clients).forEach(([id, entry]) => {
     if (id !== excludeId && entry.ws.readyState === WebSocket.OPEN) {
+      entry.ws.send(data);
+    }
+  });
+}
+
+function broadcastAll(data: string) {
+  Object.entries(clients).forEach(([_, entry]) => {
+    if (entry.ws.readyState === WebSocket.OPEN) {
       entry.ws.send(data);
     }
   });
@@ -124,4 +163,5 @@ server.listen(PORT, () => {
   console.log(`[Server] HTTP/WS listening on port ${PORT}`);
   console.log(`[Server] WebSocket endpoint: ws://localhost:${PORT}/ws`);
   console.log(`[Server] Health check: http://localhost:${PORT}/api/health`);
+  console.log(`[Server] Multi-user mode: enabled (up to 4 hands, 3 regions)`);
 });

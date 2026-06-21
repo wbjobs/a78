@@ -6,10 +6,27 @@ interface TrajectoryCanvasProps {
   height: number;
 }
 
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const h = hex.replace('#', '');
+  if (h.length === 3) {
+    return {
+      r: parseInt(h[0] + h[0], 16),
+      g: parseInt(h[1] + h[1], 16),
+      b: parseInt(h[2] + h[2], 16),
+    };
+  }
+  return {
+    r: parseInt(h.substring(0, 2), 16),
+    g: parseInt(h.substring(2, 4), 16),
+    b: parseInt(h.substring(4, 6), 16),
+  };
+}
+
 export function TrajectoryCanvas({ width, height }: TrajectoryCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const trajectory = useAppStore((s) => s.trajectory);
-  const isRecording = useAppStore((s) => s.isRecordingTrajectory);
+  const activeHandIds = useAppStore((s) => s.activeHandIds);
+  const hands = useAppStore((s) => s.hands);
+  const getHandColor = useAppStore((s) => s.getHandColor);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -20,48 +37,61 @@ export function TrajectoryCanvas({ width, height }: TrajectoryCanvasProps) {
 
     ctx.clearRect(0, 0, width, height);
 
-    if (trajectory.length < 2) return;
-
     ctx.save();
     ctx.translate(width, 0);
     ctx.scale(-1, 1);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    for (let i = 1; i < trajectory.length; i++) {
-      const t = i / trajectory.length;
-      const r = Math.floor(255 * (1 - t) + 139 * t);
-      const g = Math.floor(107 * (1 - t) + 0 * t);
-      const b = Math.floor(53 * (1 - t) + 255 * t);
+    activeHandIds.forEach((handId) => {
+      const handEntry = hands[handId];
+      const trajectory = handEntry?.trajectory || [];
+      const isRecording = handEntry?.isRecordingTrajectory || false;
+      if (trajectory.length < 2) return;
 
+      const color = getHandColor(handId);
+      const { r, g, b } = hexToRgb(color);
+
+      for (let i = 1; i < trajectory.length; i++) {
+        const t = i / trajectory.length;
+        const alpha = 0.35 + t * 0.55;
+        const lineW = 3 + t * 3;
+
+        ctx.beginPath();
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        ctx.lineWidth = lineW;
+        ctx.moveTo(trajectory[i - 1].x * width, trajectory[i - 1].y * height);
+        ctx.lineTo(trajectory[i].x * width, trajectory[i].y * height);
+        ctx.stroke();
+      }
+
+      const last = trajectory[trajectory.length - 1];
+      const radius = isRecording ? 14 : 8;
       ctx.beginPath();
-      ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${0.4 + t * 0.6})`;
-      ctx.lineWidth = 4 + t * 2;
-      ctx.moveTo(trajectory[i - 1].x * width, trajectory[i - 1].y * height);
-      ctx.lineTo(trajectory[i].x * width, trajectory[i].y * height);
-      ctx.stroke();
-    }
-
-    const last = trajectory[trajectory.length - 1];
-    ctx.beginPath();
-    ctx.arc(last.x * width, last.y * height, isRecording ? 12 : 6, 0, Math.PI * 2);
-    ctx.fillStyle = isRecording ? 'rgba(0, 255, 136, 0.9)' : 'rgba(255, 107, 53, 0.8)';
-    ctx.fill();
-    if (isRecording) {
-      ctx.strokeStyle = '#00FF88';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
+      ctx.arc(last.x * width, last.y * height, radius, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${isRecording ? 0.95 : 0.85})`;
+      ctx.fill();
+      if (isRecording) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(last.x * width, last.y * height, radius + 8, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.3)`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    });
 
     ctx.restore();
-  }, [trajectory, width, height, isRecording]);
+  }, [activeHandIds, hands, width, height, getHandColor]);
 
   return (
     <canvas
       ref={canvasRef}
       width={width}
       height={height}
-      className="absolute top-0 left-0 w-full h-full rounded-xl pointer-events-none"
+      className="absolute top-0 left-0 w-full h-full rounded-xl pointer-events-none z-20"
     />
   );
 }

@@ -2,63 +2,127 @@ import { useEffect, useRef, useCallback } from 'react';
 import { Hands, type Results } from '@mediapipe/hands';
 import { Camera } from '@mediapipe/camera_utils';
 import { useAppStore } from '../store/useAppStore';
-import type { HandData, HandLandmark } from '../../shared/types';
+import type { HandData, HandLandmark, HandId } from '../../shared/types';
 import { MovingAverageFilter, ExponentialSmoothingFilter, normalizeToPalmCenter } from '../utils/gestureMath';
-import { TRAJECTORY_CONFIG } from '../utils/constants';
+import { TRAJECTORY_CONFIG, HAND_TRACKING_CONFIG } from '../utils/constants';
 
 interface UseHandTrackingOptions {
   videoRef: React.RefObject<HTMLVideoElement>;
   onResults?: (results: Results) => void;
 }
 
+interface PerHandFilters {
+  movingAvg: MovingAverageFilter;
+  expSmoothing: ExponentialSmoothingFilter;
+  lastSeen: number;
+  stableId?: HandId;
+}
+
+const HAND_STABLE_TIMEOUT = 2000;
+
+function generateHandId(): HandId {
+  return `hand_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
 export function useHandTracking({ videoRef, onResults }: UseHandTrackingOptions) {
   const handsRef = useRef<Hands | null>(null);
   const cameraRef = useRef<Camera | null>(null);
-  const setHandData = useAppStore((s) => s.setHandData);
+  const upsertHand = useAppStore((s) => s.upsertHand);
+  const removeHand = useAppStore((s) => s.removeHand);
   const setModelLoaded = useAppStore((s) => s.setModelLoaded);
   const setCameraEnabled = useAppStore((s) => s.setCameraEnabled);
 
-  const movingAvgFilterRef = useRef<MovingAverageFilter>(
-    new MovingAverageFilter(TRAJECTORY_CONFIG.SMOOTHING_WINDOW_SIZE),
-  );
-  const expSmoothingFilterRef = useRef<ExponentialSmoothingFilter>(
-    new ExponentialSmoothingFilter(0.35),
-  );
+  const filtersMapRef = useRef<Map<number, PerHandFilters>>(new Map());
+  const stableIdIndexRef = useRef(0);
+  const lastReportedIdsRef = useRef<Set<HandId>>(new Set());
 
   const handleResults = useCallback(
     (results: Results) => {
+      const now = Date.now();
+
       if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-        const rawLandmarks = results.multiHandLandmarks[0] as HandLandmark[];
-        const handedness =
-          results.multiHandedness?.[0]?.label === 'Left' ? 'Left' : 'Right';
+        const seenHandFingers = new Set<number>();
+        const newHandIds: HandId[] = [];
 
-        const smoothed1 = movingAvgFilterRef.current.apply(rawLandmarks);
-        const smoothed2 = expSmoothingFilterRef.current.apply(smoothed1);
+        results.multiHandLandmarks.forEach((rawLandmarks, idx) => {
+          const handedness =
+            results.multiHandedness?.[idx]?.label === 'Left' ? 'Left' : 'Right';
+          const rawLm = rawLandmarks as HandLandmark[];
 
-        const processedLandmarks = normalizeToPalmCenter(smoothed2);
+          const indexTip = rawLm[8];
+          const fingerKey = Math.round(indexTip.x * 1000) * 1000 + Math.round(indexTip.y * 1000);
+          seenHandFingers.add(fingerKey);
 
-        const handData: HandData = {
-          landmarks: rawLandmarks,
-          processedLandmarks,
-          handedness,
-          timestamp: Date.now(),
-        };
-        setHandData(handData);
+          let filters = filtersMapRef.current.get(fingerKey);
+          if (!filters) {
+            filters = {
+              movingAvg: new MovingAverageFilter(TRAJECTORY_CONFIG.SMOOTHING_WINDOW_SIZE),
+              expSmoothing: new ExponentialSmoothingFilter(0.35),
+              lastSeen: now,
+              stableId: `hand_${++stableIdIndexRef.current}`,
+            };
+            filtersMapRef.current.set(fingerKey, filters);
+          }
+          filters.lastSeen = now;
+
+          const smoothed1 = filters.movingAvg.apply(rawLm);
+          const smoothed2 = filters.expSmoothing.apply(smoothed1);
+          const processedLandmarks = normalizeToPalmCenter(smoothed2);
+
+          const handId = filters.stableId!;
+          const handData: HandData = {
+            handId,
+            landmarks: rawLm,
+            processedLandmarks,
+            handedness,
+            timestamp: now,
+          };
+          upsertHand(handData);
+          newHandIds.push(handId);
+        });
+
+        const deadKeys: number[] = [];
+        filtersMapRef.current.forEach((filters, key) => {
+          if (!seenHandFingers.has(key) && now - filters.lastSeen > HAND_STABLE_TIMEOUT) {
+            deadKeys.push(key);
+            if (filters.stableId) {
+              removeHand(filters.stableId);
+            }
+          }
+        });
+        deadKeys.forEach((k) => filtersMapRef.current.delete(k));
+
+        const newSet = new Set(newHandIds);
+        lastReportedIdsRef.current.forEach((id) => {
+          if (!newSet.has(id)) {
+            removeHand(id);
+          }
+        });
+        lastReportedIdsRef.current = newSet;
       } else {
-        movingAvgFilterRef.current.reset();
-        expSmoothingFilterRef.current.reset();
-        setHandData(null);
+        filtersMapRef.current.forEach((f) => {
+          f.movingAvg.reset();
+          f.expSmoothing.reset();
+        });
+        filtersMapRef.current.clear();
+        lastReportedIdsRef.current.forEach((id) => removeHand(id));
+        lastReportedIdsRef.current.clear();
       }
+
       if (onResults) onResults(results);
     },
-    [setHandData, onResults],
+    [upsertHand, removeHand, onResults],
   );
 
   const start = useCallback(async () => {
     if (!videoRef.current) return;
 
-    movingAvgFilterRef.current.reset();
-    expSmoothingFilterRef.current.reset();
+    filtersMapRef.current.forEach((f) => {
+      f.movingAvg.reset();
+      f.expSmoothing.reset();
+    });
+    filtersMapRef.current.clear();
+    stableIdIndexRef.current = 0;
 
     try {
       const hands = new Hands({
@@ -67,10 +131,10 @@ export function useHandTracking({ videoRef, onResults }: UseHandTrackingOptions)
       });
 
       hands.setOptions({
-        maxNumHands: 1,
-        modelComplexity: 1,
-        minDetectionConfidence: 0.75,
-        minTrackingConfidence: 0.6,
+        maxNumHands: HAND_TRACKING_CONFIG.MAX_NUM_HANDS,
+        modelComplexity: HAND_TRACKING_CONFIG.MODEL_COMPLEXITY as 0 | 1,
+        minDetectionConfidence: HAND_TRACKING_CONFIG.MIN_DETECTION_CONFIDENCE,
+        minTrackingConfidence: HAND_TRACKING_CONFIG.MIN_TRACKING_CONFIDENCE,
       });
 
       hands.onResults(handleResults);
@@ -113,11 +177,15 @@ export function useHandTracking({ videoRef, onResults }: UseHandTrackingOptions)
       stream.getTracks().forEach((t) => t.stop());
       videoRef.current.srcObject = null;
     }
-    movingAvgFilterRef.current.reset();
-    expSmoothingFilterRef.current.reset();
+    filtersMapRef.current.forEach((f) => {
+      f.movingAvg.reset();
+      f.expSmoothing.reset();
+    });
+    filtersMapRef.current.clear();
+    lastReportedIdsRef.current.forEach((id) => removeHand(id));
+    lastReportedIdsRef.current.clear();
     setCameraEnabled(false);
-    setHandData(null);
-  }, [videoRef, setCameraEnabled, setHandData]);
+  }, [videoRef, setCameraEnabled, removeHand]);
 
   useEffect(() => {
     return () => {
