@@ -22,6 +22,7 @@ interface AppState {
   lastGestureTime: number;
   pptState: PPTState;
   gestureHistory: Array<{ type: string; label: string; time: number }>;
+  lowConfidenceWarning: boolean;
 
   setHandData: (data: HandData | null) => void;
   setStaticGesture: (g: StaticGestureType, conf: number) => void;
@@ -32,6 +33,7 @@ interface AppState {
   setCameraEnabled: (v: boolean) => void;
   setWebsocketConnected: (v: boolean) => void;
   setModelLoaded: (v: boolean) => void;
+  setLowConfidenceWarning: (v: boolean) => void;
 
   pptNextPage: () => void;
   pptPrevPage: () => void;
@@ -56,6 +58,7 @@ export const useAppStore = create<AppState>((set) => ({
   modelLoaded: false,
   lastGestureTime: 0,
   gestureHistory: [],
+  lowConfidenceWarning: false,
   pptState: {
     currentPage: PPT_HOME_PAGE,
     totalPages: PPT_TOTAL_PAGES,
@@ -80,6 +83,7 @@ export const useAppStore = create<AppState>((set) => ({
   setCameraEnabled: (v) => set({ cameraEnabled: v }),
   setWebsocketConnected: (v) => set({ websocketConnected: v }),
   setModelLoaded: (v) => set({ modelLoaded: v }),
+  setLowConfidenceWarning: (v) => set({ lowConfidenceWarning: v }),
 
   pptNextPage: () =>
     set((s) => ({

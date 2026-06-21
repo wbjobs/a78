@@ -67,3 +67,97 @@ export function getPalmSize(landmarks: HandLandmark[]): number {
   const middleMcp = landmarks[9];
   return distance(wrist, middleMcp);
 }
+
+export function normalizeToPalmCenter(landmarks: HandLandmark[]): HandLandmark[] {
+  const palmCenter = getPalmCenter(landmarks);
+  const palmSize = getPalmSize(landmarks) || 1;
+
+  return landmarks.map((lm) => ({
+    x: (lm.x - palmCenter.x) / palmSize,
+    y: (lm.y - palmCenter.y) / palmSize,
+    z: (lm.z - palmCenter.z) / palmSize,
+  }));
+}
+
+export class MovingAverageFilter {
+  private windowSize: number;
+  private history: HandLandmark[][];
+
+  constructor(windowSize: number = 5) {
+    this.windowSize = windowSize;
+    this.history = [];
+  }
+
+  apply(landmarks: HandLandmark[]): HandLandmark[] {
+    this.history.push([...landmarks.map((lm) => ({ ...lm }))]);
+
+    if (this.history.length > this.windowSize) {
+      this.history.shift();
+    }
+
+    const n = this.history.length;
+    if (n === 0) return landmarks;
+
+    const smoothed: HandLandmark[] = [];
+    const numPoints = landmarks.length;
+
+    for (let i = 0; i < numPoints; i++) {
+      let sumX = 0,
+        sumY = 0,
+        sumZ = 0;
+      let weightSum = 0;
+
+      for (let j = 0; j < n; j++) {
+        const weight = (j + 1) / (n * (n + 1) * 0.5);
+        sumX += this.history[j][i].x * weight;
+        sumY += this.history[j][i].y * weight;
+        sumZ += this.history[j][i].z * weight;
+        weightSum += weight;
+      }
+
+      smoothed.push({
+        x: sumX / weightSum,
+        y: sumY / weightSum,
+        z: sumZ / weightSum,
+      });
+    }
+
+    return smoothed;
+  }
+
+  reset() {
+    this.history = [];
+  }
+}
+
+export class ExponentialSmoothingFilter {
+  private alpha: number;
+  private last: HandLandmark[] | null = null;
+
+  constructor(alpha: number = 0.4) {
+    this.alpha = alpha;
+  }
+
+  apply(landmarks: HandLandmark[]): HandLandmark[] {
+    if (!this.last) {
+      this.last = landmarks.map((lm) => ({ ...lm }));
+      return landmarks;
+    }
+
+    const smoothed: HandLandmark[] = [];
+    for (let i = 0; i < landmarks.length; i++) {
+      smoothed.push({
+        x: this.alpha * landmarks[i].x + (1 - this.alpha) * this.last[i].x,
+        y: this.alpha * landmarks[i].y + (1 - this.alpha) * this.last[i].y,
+        z: this.alpha * landmarks[i].z + (1 - this.alpha) * this.last[i].z,
+      });
+    }
+
+    this.last = smoothed.map((lm) => ({ ...lm }));
+    return smoothed;
+  }
+
+  reset() {
+    this.last = null;
+  }
+}

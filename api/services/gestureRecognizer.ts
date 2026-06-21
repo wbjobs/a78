@@ -1,6 +1,6 @@
 import { processTrajectory } from './trajectoryProcessor';
 import type { TrajectoryPoint, SpatialGestureType } from '../../shared/types';
-import { TRAJECTORY_CONFIG } from '../../src/utils/constants';
+import { TRAJECTORY_CONFIG, CONFIDENCE } from '../../src/utils/constants';
 
 export function detectCircle(points: Array<{ x: number; y: number }>): number {
   if (points.length < 10) return 0;
@@ -25,18 +25,22 @@ export function detectCircle(points: Array<{ x: number; y: number }>): number {
   const end = points[points.length - 1];
   const closureDist = Math.hypot(start.x - end.x, start.y - end.y);
 
-  let directionChanges = 0;
+  let totalAngleChange = 0;
+  let prevAngle = Math.atan2(points[1].y - cy, points[1].x - cx);
   for (let i = 2; i < points.length; i++) {
-    const a1 = Math.atan2(points[i - 1].y - cy, points[i - 1].x - cx);
-    const a2 = Math.atan2(points[i].y - cy, points[i].x - cx);
-    if (Math.abs(a2 - a1) > 0.1) directionChanges++;
+    const angle = Math.atan2(points[i].y - cy, points[i].x - cx);
+    let diff = angle - prevAngle;
+    while (diff > Math.PI) diff -= 2 * Math.PI;
+    while (diff < -Math.PI) diff += 2 * Math.PI;
+    totalAngleChange += Math.abs(diff);
+    prevAngle = angle;
   }
 
   const closureScore = Math.max(0, 1 - closureDist * 3);
   const radiusScore = Math.max(0, 1 - radiusVariance * 4);
-  const coverageScore = Math.min(1, directionChanges / (points.length * 0.3));
+  const coverageScore = Math.min(1, totalAngleChange / (2 * Math.PI * 0.8));
 
-  return closureScore * 0.35 + radiusScore * 0.4 + coverageScore * 0.25;
+  return closureScore * 0.3 + radiusScore * 0.45 + coverageScore * 0.25;
 }
 
 export function detectTriangle(points: Array<{ x: number; y: number }>): number {
@@ -63,10 +67,10 @@ export function detectTriangle(points: Array<{ x: number; y: number }>): number 
     const cos = Math.max(-1, Math.min(1, dot / (m1 * m2)));
     const angle = (Math.acos(cos) * 180) / Math.PI;
 
-    if (angle > 30 && angle < 150) {
+    if (angle > 40 && angle < 140) {
       let isNewCorner = true;
       for (const c of corners) {
-        if (Math.abs(c - i) < step * 2) {
+        if (Math.abs(c - i) < step * 3) {
           isNewCorner = false;
           break;
         }
@@ -79,14 +83,45 @@ export function detectTriangle(points: Array<{ x: number; y: number }>): number 
   const end = points[points.length - 1];
   const closureDist = Math.hypot(start.x - end.x, start.y - end.y);
 
+  let straightLineScore = 0;
+  const segments = Math.min(corners.length + 1, 6);
+  if (corners.length >= 2) {
+    const allPoints = [0, ...corners, points.length - 1];
+    let straightRatioSum = 0;
+    for (let i = 0; i < allPoints.length - 1 && i < segments; i++) {
+      const segStart = allPoints[i];
+      const segEnd = allPoints[i + 1];
+      if (segEnd - segStart < 3) continue;
+
+      const segPoints = points.slice(segStart, segEnd + 1);
+      const lineDist = Math.hypot(
+        segPoints[segPoints.length - 1].x - segPoints[0].x,
+        segPoints[segPoints.length - 1].y - segPoints[0].y,
+      );
+
+      let pathDist = 0;
+      for (let j = 1; j < segPoints.length; j++) {
+        pathDist += Math.hypot(
+          segPoints[j].x - segPoints[j - 1].x,
+          segPoints[j].y - segPoints[j - 1].y,
+        );
+      }
+
+      if (pathDist > 0) {
+        straightRatioSum += lineDist / pathDist;
+      }
+    }
+    straightLineScore = straightRatioSum / Math.max(1, allPoints.length - 1);
+  }
+
   const cornerScore = corners.length >= 3 ? 1 : corners.length / 3;
   const closureScore = Math.max(0, 1 - closureDist * 3);
 
-  return cornerScore * 0.65 + closureScore * 0.35;
+  return cornerScore * 0.45 + closureScore * 0.2 + straightLineScore * 0.35;
 }
 
 export function recognizeGesture(
-  rawPoints: TrajectoryPoint[]
+  rawPoints: TrajectoryPoint[],
 ): { gesture: SpatialGestureType; confidence: number } {
   if (rawPoints.length < TRAJECTORY_CONFIG.MIN_POINTS) {
     return { gesture: 'unknown', confidence: 0 };
@@ -97,12 +132,14 @@ export function recognizeGesture(
   const circleScore = detectCircle(processed);
   const triangleScore = detectTriangle(processed);
 
-  const threshold = 0.55;
+  const threshold = CONFIDENCE.SPATIAL_GESTURE_THRESHOLD;
 
-  if (circleScore > triangleScore && circleScore > threshold) {
+  const scoreGap = Math.abs(circleScore - triangleScore);
+
+  if (circleScore > triangleScore && circleScore > threshold && scoreGap > 0.05) {
     return { gesture: 'circle', confidence: circleScore };
   }
-  if (triangleScore > circleScore && triangleScore > threshold) {
+  if (triangleScore > circleScore && triangleScore > threshold && scoreGap > 0.05) {
     return { gesture: 'triangle', confidence: triangleScore };
   }
   return {

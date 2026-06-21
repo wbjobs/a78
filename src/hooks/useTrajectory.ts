@@ -1,6 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useAppStore } from '../store/useAppStore';
-import { TRAJECTORY_CONFIG } from '../utils/constants';
+import { TRAJECTORY_CONFIG, CONFIDENCE } from '../utils/constants';
 import type { TrajectoryPoint } from '../../shared/types';
 import { distance2D } from '../utils/gestureMath';
 
@@ -19,24 +19,55 @@ export function useTrajectory({ sendTrajectory }: UseTrajectoryOptions) {
   const pptGoToHome = useAppStore((s) => s.pptGoToHome);
   const addGestureHistory = useAppStore((s) => s.addGestureHistory);
   const spatialGesture = useAppStore((s) => s.spatialGesture);
+  const spatialConfidence = useAppStore((s) => s.spatialGestureConfidence);
+  const setLowConfidenceWarning = useAppStore((s) => s.setLowConfidenceWarning);
 
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
   const isRecordingRef = useRef(false);
   const stationaryFramesRef = useRef(0);
   const lastGestureRef = useRef(spatialGesture);
+  const lastSpatialGestureTimeRef = useRef(0);
 
   useEffect(() => {
-    if (spatialGesture !== 'unknown' && spatialGesture !== lastGestureRef.current) {
-      if (spatialGesture === 'circle') {
-        pptGoToDirectory();
-        addGestureHistory('circle', '画圆圈 → 目录页');
-      } else if (spatialGesture === 'triangle') {
-        pptGoToHome();
-        addGestureHistory('triangle', '画三角形 → 首页');
+    if (
+      spatialGesture !== 'unknown' &&
+      spatialGesture !== lastGestureRef.current
+    ) {
+      if (spatialConfidence >= CONFIDENCE.SPATIAL_GESTURE_THRESHOLD) {
+        const now = Date.now();
+        if (now - lastSpatialGestureTimeRef.current > 2000) {
+          if (spatialGesture === 'circle') {
+            pptGoToDirectory();
+            addGestureHistory('circle', '画圆圈 → 目录页');
+          } else if (spatialGesture === 'triangle') {
+            pptGoToHome();
+            addGestureHistory('triangle', '画三角形 → 首页');
+          }
+          lastSpatialGestureTimeRef.current = now;
+          setLowConfidenceWarning(false);
+        }
+      } else if (
+        spatialConfidence >= CONFIDENCE.LOW_CONFIDENCE_WARNING &&
+        spatialConfidence < CONFIDENCE.SPATIAL_GESTURE_THRESHOLD
+      ) {
+        setLowConfidenceWarning(true);
       }
+    } else if (
+      spatialGesture === 'unknown' &&
+      spatialConfidence > 0 &&
+      spatialConfidence < CONFIDENCE.LOW_CONFIDENCE_WARNING
+    ) {
+      setLowConfidenceWarning(true);
     }
     lastGestureRef.current = spatialGesture;
-  }, [spatialGesture, pptGoToDirectory, pptGoToHome, addGestureHistory]);
+  }, [
+    spatialGesture,
+    spatialConfidence,
+    pptGoToDirectory,
+    pptGoToHome,
+    addGestureHistory,
+    setLowConfidenceWarning,
+  ]);
 
   const stopRecording = useCallback(() => {
     if (isRecordingRef.current) {
@@ -71,7 +102,12 @@ export function useTrajectory({ sendTrajectory }: UseTrajectoryOptions) {
 
     if (staticGesture === 'point_up') {
       if (lastPointRef.current) {
-        const dist = distance2D(lastPointRef.current.x, lastPointRef.current.y, currentX, currentY);
+        const dist = distance2D(
+          lastPointRef.current.x,
+          lastPointRef.current.y,
+          currentX,
+          currentY,
+        );
 
         if (dist > TRAJECTORY_CONFIG.STATIONARY_THRESHOLD) {
           stationaryFramesRef.current = 0;
@@ -108,7 +144,16 @@ export function useTrajectory({ sendTrajectory }: UseTrajectoryOptions) {
         lastPointRef.current = null;
       }
     }
-  }, [handData, staticGesture, trajectory, addTrajectoryPoint, clearTrajectory, sendTrajectory, setIsRecording, stopRecording]);
+  }, [
+    handData,
+    staticGesture,
+    trajectory,
+    addTrajectoryPoint,
+    clearTrajectory,
+    sendTrajectory,
+    setIsRecording,
+    stopRecording,
+  ]);
 
   return { stopRecording };
 }

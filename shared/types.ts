@@ -6,6 +6,7 @@ export interface HandLandmark {
 
 export interface HandData {
   landmarks: HandLandmark[];
+  processedLandmarks: HandLandmark[];
   handedness: 'Left' | 'Right';
   timestamp: number;
 }

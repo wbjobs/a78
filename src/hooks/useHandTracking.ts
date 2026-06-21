@@ -3,6 +3,8 @@ import { Hands, type Results } from '@mediapipe/hands';
 import { Camera } from '@mediapipe/camera_utils';
 import { useAppStore } from '../store/useAppStore';
 import type { HandData, HandLandmark } from '../../shared/types';
+import { MovingAverageFilter, ExponentialSmoothingFilter, normalizeToPalmCenter } from '../utils/gestureMath';
+import { TRAJECTORY_CONFIG } from '../utils/constants';
 
 interface UseHandTrackingOptions {
   videoRef: React.RefObject<HTMLVideoElement>;
@@ -16,19 +18,35 @@ export function useHandTracking({ videoRef, onResults }: UseHandTrackingOptions)
   const setModelLoaded = useAppStore((s) => s.setModelLoaded);
   const setCameraEnabled = useAppStore((s) => s.setCameraEnabled);
 
+  const movingAvgFilterRef = useRef<MovingAverageFilter>(
+    new MovingAverageFilter(TRAJECTORY_CONFIG.SMOOTHING_WINDOW_SIZE),
+  );
+  const expSmoothingFilterRef = useRef<ExponentialSmoothingFilter>(
+    new ExponentialSmoothingFilter(0.35),
+  );
+
   const handleResults = useCallback(
     (results: Results) => {
       if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-        const landmarks = results.multiHandLandmarks[0] as HandLandmark[];
+        const rawLandmarks = results.multiHandLandmarks[0] as HandLandmark[];
         const handedness =
           results.multiHandedness?.[0]?.label === 'Left' ? 'Left' : 'Right';
+
+        const smoothed1 = movingAvgFilterRef.current.apply(rawLandmarks);
+        const smoothed2 = expSmoothingFilterRef.current.apply(smoothed1);
+
+        const processedLandmarks = normalizeToPalmCenter(smoothed2);
+
         const handData: HandData = {
-          landmarks,
+          landmarks: rawLandmarks,
+          processedLandmarks,
           handedness,
           timestamp: Date.now(),
         };
         setHandData(handData);
       } else {
+        movingAvgFilterRef.current.reset();
+        expSmoothingFilterRef.current.reset();
         setHandData(null);
       }
       if (onResults) onResults(results);
@@ -39,6 +57,9 @@ export function useHandTracking({ videoRef, onResults }: UseHandTrackingOptions)
   const start = useCallback(async () => {
     if (!videoRef.current) return;
 
+    movingAvgFilterRef.current.reset();
+    expSmoothingFilterRef.current.reset();
+
     try {
       const hands = new Hands({
         locateFile: (file) =>
@@ -48,8 +69,8 @@ export function useHandTracking({ videoRef, onResults }: UseHandTrackingOptions)
       hands.setOptions({
         maxNumHands: 1,
         modelComplexity: 1,
-        minDetectionConfidence: 0.7,
-        minTrackingConfidence: 0.5,
+        minDetectionConfidence: 0.75,
+        minTrackingConfidence: 0.6,
       });
 
       hands.onResults(handleResults);
@@ -92,6 +113,8 @@ export function useHandTracking({ videoRef, onResults }: UseHandTrackingOptions)
       stream.getTracks().forEach((t) => t.stop());
       videoRef.current.srcObject = null;
     }
+    movingAvgFilterRef.current.reset();
+    expSmoothingFilterRef.current.reset();
     setCameraEnabled(false);
     setHandData(null);
   }, [videoRef, setCameraEnabled, setHandData]);
